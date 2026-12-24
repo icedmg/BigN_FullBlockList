@@ -1,0 +1,513 @@
+# =============================================================================
+#  NINTENDO SWITCH 2 - TOTAL BLACKOUT BLOCKLIST  v3
+#  Revision date: 2026-12-24     Target FW: 23.6.0 (released 2026-12-09/10)
+#  Supersedes v2 (2026-11-25 / FW 23.5.0)
+#
+#  CHANGELOG v2 -> v3
+#   + api-ipv6.p01.lp1.ctest.srv.nintendo.net   (was missing, IPv6 time probe)
+#   + *.ctest.srv.nintendo.net wildcard
+#   + AAAA policy (:: / ::1) instead of "just disable IPv6"
+#   + default-deny egress model (section 1) - the only real guarantee
+#   + DNS hardening: :53 hijack, DoT 853, DoH endpoint IPs
+#   + remaining regional ccTLDs, six additional Nintendo hostnames
+#   + correction: 90DNS does answer AAAA (with ::), it is not IPv4-only
+#   ~ fw 23.6.0 verified: patch notes list only "general adjustments",
+#     no new endpoint family. Nothing new has surfaced since 2026-12-10.
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+#  0. DOCTRINE
+# -----------------------------------------------------------------------------
+#  0.1  THERE IS NO SUCH THING AS A COMPLETE HOSTNAME LIST. Nintendo adds
+#       subdomains whenever it ships a feature (23.5.0 added eShop gifting,
+#       18.0.0 added api.ctest). A list is always one firmware behind. The only
+#       construction that survives a new firmware is DEFAULT-DENY EGRESS:
+#       the console gets no outbound packet that you did not explicitly allow.
+#       Everything else here is defence in depth, in this order of authority:
+#
+#         L0  default-deny egress on the console's VLAN        (guarantee)
+#         L1  DNS wildcard block                              (authoritative)
+#         L2  explicit host enumeration                       (no-wildcard gear)
+#         L3  IP/CIDR + IPv6 drop                             (DNS-bypass backstop)
+#         L4  responder exceptions for ctest only             (usability)
+#
+#  0.2  REBOOT ROUTER AND CONSOLE after applying. Stale positive cache is the
+#       single most common silent leak.
+#
+#  0.3  IPv6: do BOTH. Turn the toggle off in the console
+#       (Settings > Internet > network > IPv6) AND block AAAA + IPv6 egress.
+#       Disabling alone is not enough: on reconnect the console takes RDNSS
+#       from the router, and the ISP resolver answers AAAA around your DNS.
+#
+#  0.4  ANSWER STYLE. 0.0.0.0 for A, :: for AAAA. Both fail in milliseconds
+#       and depend on nothing listening. 127.0.0.1 / ::1 only where a local
+#       responder runs (section 8).
+#
+#  0.5  THE ULTRANAG IS UNAVOIDABLE, AND THAT IS FINE. Since 21.x a 24h
+#       monotonic timer drives unknown / no_update_needed / update_needed /
+#       network_error. Anything except unknown or no_update_needed inside 24h
+#       disables every non-captive webkit entrypoint; update_needed and
+#       network_error also kill the captive portal. Passing the connectivity
+#       test while blocking updates guarantees network_error. You accept it
+#       once, then inject over LAN (Civ7 cart, smilebasic4, artemis games).
+#       "nag"/"supernag" are historical terms for older mechanisms; the
+#       current one is the ultranag.
+#
+#  0.6  TO CLEAR A DOWNLOADED PENDING UPDATE: full power off (not reboot),
+#       hold both volume buttons + power into recovery, reboot from there.
+#       No factory reset, saves preserved.
+#
+#  0.7  WHAT BLOCKING DOES AND DOES NOT DO FOR BANS. Nintendo cannot flag what
+#       it cannot see, so a fully blacked-out console is effectively invisible
+#       to telemetry and error reporting - which is what you want on CFW or
+#       emuNAND. It does not un-ban, and it does not protect against detection
+#       at eShop/online level if you leave those open.
+#
+#  0.8  SOURCES: nintendo-wiki.pretendo.network/docs/servers, kinnay/
+#       NintendoClients wiki, gitlab.com/a/90dns (HEAD 2026-11-23, incl.
+#       90dnstester.py test set), fscc-90dns-nx2 (2026-11-22), live A/AAAA,
+#       bgp.he.net AS11278 + AS210492, Nintendo patch notes 23.5.0 / 23.6.0.
+# =============================================================================
+
+
+# =============================================================================
+#  1. L0 - DEFAULT-DENY EGRESS  (the guarantee; nftables example)
+#  Put the console on its own VLAN / SSID. Drop everything, allow only DNS to
+#  your resolver, the ctest responder, and LAN. Nintendo space is then
+#  unreachable even for a hostname that does not exist in this file yet.
+# =============================================================================
+# table inet sw2 {
+#   set SW2 { type ipv4_addr; }                 # console IPs / static leases
+#
+#   chain out {
+#     type filter hook output priority 0; policy accept;
+#   }
+#   chain fwd {
+#     type filter hook forward priority 0; policy drop;     # default DROP
+#
+#     ip saddr @SW2 udp dport 53  ip daddr <ROUTER_IP>  accept
+#     ip saddr @SW2 tcp dport 53  ip daddr <ROUTER_IP>  accept
+#     ip saddr @SW2 ip daddr <RESPONDER_IP> tcp dport { 80, 443 } accept
+#     ip saddr @SW2 ip daddr 192.168.0.0/16  accept          # LAN: ftp, injection
+#     ip saddr @SW2 ip daddr 10.0.0.0/8      accept
+#     ip saddr @SW2 counter drop                              # everything else
+#
+#     # IPv6: allow only the responder, drop the rest
+#     ip6 saddr @SW2 ip6 daddr <RESPONDER_V6> tcp dport { 80, 443 } accept
+#     ip6 saddr @SW2 counter drop
+#   }
+# }
+#
+#  If you cannot do a VLAN, mirror the same policy with per-source rules on
+#  the console's static IP. Everything below is a fallback for gear that
+#  cannot do policy routing at all.
+# =============================================================================
+
+
+# =============================================================================
+#  2. L1 - WILDCARD FLOOR  (dnsmasq / AdGuard Home syntax)
+#  Covers subdomains that do not exist yet. Apply even with section 1 active.
+# =============================================================================
+address=/*.nintendo.net/0.0.0.0
+address=/*.nintendo.com/0.0.0.0
+address=/*.nintendo.jp/0.0.0.0
+address=/*.nintendo.co.jp/0.0.0.0
+address=/*.nintendo.co.uk/0.0.0.0
+address=/*.nintendo-europe.com/0.0.0.0
+address=/*.nintendowifi.net/0.0.0.0
+address=/*.nintendoswitch.com/0.0.0.0
+address=/*.nintendoswitch.com.cn/0.0.0.0
+address=/*.nintendoswitch.cn/0.0.0.0
+address=/*.nintendocdn.com/0.0.0.0
+address=/*.nintendo.es/0.0.0.0
+address=/*.nintendo.de/0.0.0.0
+address=/*.nintendo.fr/0.0.0.0
+address=/*.nintendo.it/0.0.0.0
+address=/*.nintendo.nl/0.0.0.0
+address=/*.nintendo.be/0.0.0.0
+address=/*.nintendo.at/0.0.0.0
+address=/*.nintendo.ch/0.0.0.0
+address=/*.nintendo.se/0.0.0.0
+address=/*.nintendo.no/0.0.0.0
+address=/*.nintendo.dk/0.0.0.0
+address=/*.nintendo.fi/0.0.0.0
+address=/*.nintendo.pl/0.0.0.0
+address=/*.nintendo.pt/0.0.0.0
+address=/*.nintendo.ru/0.0.0.0
+address=/*.nintendo.gr/0.0.0.0
+address=/*.nintendo.hu/0.0.0.0
+address=/*.nintendods.cz/0.0.0.0
+address=/*.nintendo.co.za/0.0.0.0
+address=/*.nintendo.com.au/0.0.0.0
+address=/*.nintendo.co.nz/0.0.0.0
+address=/*.nintendo.co.kr/0.0.0.0
+address=/*.nintendo.tw/0.0.0.0
+address=/*.nintendo.com.hk/0.0.0.0
+address=/*.nintendo.com.br/0.0.0.0
+address=/*.nintendo.com.mx/0.0.0.0
+address=/*.nintendo.co.il/0.0.0.0
+address=/*.nintendo.co.th/0.0.0.0
+address=/*.nintendo.sg/0.0.0.0
+address=/*.nintendo.ph/0.0.0.0
+address=/*.nintendo.my/0.0.0.0
+
+# dynamic per-title / per-service subdomains - wildcard only
+address=/*.srv.nintendo.net/0.0.0.0
+address=/*.npln.srv.nintendo.net/0.0.0.0
+address=/*.n.srv.nintendo.net/0.0.0.0
+address=/*.e.srv.nintendo.net/0.0.0.0
+address=/*.ctest.srv.nintendo.net/0.0.0.0
+address=/*.penne.srv.nintendo.net/0.0.0.0
+address=/*.idobata.srv.nintendo.net/0.0.0.0
+address=/*.banco.srv.nintendo.net/0.0.0.0
+address=/*.sprofile.srv.nintendo.net/0.0.0.0
+address=/*.civil.nintendo.net/0.0.0.0
+address=/*.ss.nintendo.net/0.0.0.0
+address=/*.kanawa.srv.nintendo.net/0.0.0.0
+
+# Nintendo S3 telemetry buckets
+address=/*.nega-lp1-upload.s3.us-east-1.amazonaws.com/0.0.0.0
+address=/*.scsi-upload-lp1.s3.us-west-2.amazonaws.com/0.0.0.0
+
+# AAAA side of the same floor (dnsmasq honours this for AAAA)
+address=/*.nintendo.net/::
+address=/*.nintendo.com/::
+address=/*.nintendowifi.net/::
+address=/*.nintendoswitch.com/::
+address=/*.srv.nintendo.net/::
+address=/*.npln.srv.nintendo.net/::
+
+
+# =============================================================================
+#  3. L2 - EXPLICIT HOSTS  (hosts-file style: "0.0.0.0 <host>")
+#  For gear without wildcard support, and as an audit trail. Section 2 already
+#  covers all of these; apply both.
+# =============================================================================
+
+# --- 3.1 update check / nag / supernag / payload  [MANDATORY] ---------------
+0.0.0.0 sun.p01.lp1.d4c.srv.nintendo.net
+0.0.0.0 aqua.p01.lp1.d4c.srv.nintendo.net
+0.0.0.0 atumn.p01.lp1.d4c.srv.nintendo.net
+0.0.0.0 sun.hac.lp1.d4c.nintendo.net
+0.0.0.0 aqua.hac.lp1.d4c.nintendo.net
+0.0.0.0 atumn.hac.lp1.d4c.nintendo.net
+0.0.0.0 atum.p01.lp1.d4c.srv.nintendo.net
+0.0.0.0 atum.hac.lp1.d4c.nintendo.net
+0.0.0.0 atum-eda.hac.lp1.d4c.nintendo.net
+0.0.0.0 atum-4ff.hac.lp1.d4c.nintendo.net
+0.0.0.0 atum-5a8.hac.lp1.d4c.nintendo.net
+0.0.0.0 atum-f03.hac.lp1.d4c.nintendo.net
+0.0.0.0 atum-img-lp1.cdn.nintendo.net
+0.0.0.0 superfly.p01.lp1.d4c.srv.nintendo.net
+0.0.0.0 superfly.hac.lp1.d4c.nintendo.net
+0.0.0.0 veer.p01.lp1.d4c.srv.nintendo.net
+0.0.0.0 veer.hac.lp1.d4c.nintendo.net
+
+# --- 3.2 connectivity test + version/time handshake ------------------------
+0.0.0.0 ctest.p01.ctest.srv.nintendo.net
+0.0.0.0 ctest-ipv6.p01.ctest.srv.nintendo.net
+0.0.0.0 ctest-dl.p01.lp1.ctest.srv.nintendo.net
+0.0.0.0 ctest-ul.p01.lp1.ctest.srv.nintendo.net
+0.0.0.0 api.p01.lp1.ctest.srv.nintendo.net
+0.0.0.0 api-ipv6.p01.lp1.ctest.srv.nintendo.net
+0.0.0.0 ctest.cdn.nintendo.net
+0.0.0.0 ctest-dl-lp1.cdn.nintendo.net
+0.0.0.0 ctest-ul-lp1.cdn.nintendo.net
+0.0.0.0 api.hac.lp1.ctest.srv.nintendo.net
+0.0.0.0 conntest.nintendowifi.net
+0.0.0.0 bvc.p01.lp1.bvc.srv.nintendo.net
+0.0.0.0 bvc-hac-lp1.cdn.nintendo.net
+
+# --- 3.3 telemetry / fingerprint / reporting ------------------------------
+0.0.0.0 receive.p01.lp1.dg.srv.nintendo.net
+0.0.0.0 receive.p01.lp1.er.srv.nintendo.net
+0.0.0.0 realtime-receive-lp1.dg.srv.nintendo.net
+0.0.0.0 receive-lp1.dg.srv.nintendo.net
+0.0.0.0 receive-lp1.er.srv.nintendo.net
+0.0.0.0 sprofile-lp1.cdn.nintendo.net
+0.0.0.0 crash-report.wc.lp1.er.srv.nintendo.net
+0.0.0.0 api.p01.lp1.nega.srv.nintendo.net
+0.0.0.0 media-dl.wc.lp1.nega.srv.nintendo.net
+0.0.0.0 nega-lp1-upload.s3.us-east-1.amazonaws.com
+0.0.0.0 scsi-upload-lp1.s3.us-west-2.amazonaws.com
+0.0.0.0 idbe-p01.cdn.nintendo.net
+0.0.0.0 idbe-hac.cdn.nintendo.net
+0.0.0.0 mii-secure-lp1.cdn.nintendo.net
+0.0.0.0 api.sect.srv.nintendo.net
+
+# --- 3.4 auth / account / licenses ----------------------------------------
+0.0.0.0 dauth.p01.lp1.ndas.srv.nintendo.net
+0.0.0.0 aauth.p01.lp1.ndas.srv.nintendo.net
+0.0.0.0 dauth-lp1.ndas.srv.nintendo.net
+0.0.0.0 aauth-lp1.ndas.srv.nintendo.net
+0.0.0.0 aauth.hac.lp1.ndas.srv.nintendo.net
+0.0.0.0 dcert-lp1.ndas.srv.nintendo.net
+0.0.0.0 acert-lp1.ndas.srv.nintendo.net
+0.0.0.0 dapi-lp1.ndas.srv.nintendo.net
+0.0.0.0 aapi-lp1.ndas.srv.nintendo.net
+0.0.0.0 dadmin-lp1.ndas.mng.nintendo.net
+0.0.0.0 aadmin-lp1.ndas.mng.nintendo.net
+0.0.0.0 accounts.nintendo.com
+0.0.0.0 api.accounts.nintendo.com
+0.0.0.0 cdn.accounts.nintendo.com
+0.0.0.0 c-lp1.accounts.nintendo.com
+0.0.0.0 cdn-mii.accounts.nintendo.com
+0.0.0.0 cdn-image-e0d67c509fb203858ebcb2fe3f88c2aa.baas.nintendo.com
+0.0.0.0 e0d67c509fb203858ebcb2fe3f88c2aa.baas.nintendo.com
+0.0.0.0 m-lp1.baas.nintendo.com
+0.0.0.0 dragons.p01.lp1.dragons.nintendo.net
+0.0.0.0 dragonst.p01.lp1.dragons.nintendo.net
+0.0.0.0 tigers.p01.lp1.dragons.nintendo.net
+0.0.0.0 pubkey.lp1.dragons.nintendo.net
+0.0.0.0 dragons.hac.lp1.dragons.nintendo.net
+
+# --- 3.5 eShop / title-version metadata / store ---------------------------
+0.0.0.0 tagaya.p01.lp1.eshop.nintendo.net
+0.0.0.0 beach.p01.lp1.eshop.nintendo.net
+0.0.0.0 pearljam.p01.lp1.eshop.nintendo.net
+0.0.0.0 pushmo.p01.lp1.eshop.nintendo.net
+0.0.0.0 tagaya.hac.lp1.eshop.nintendo.net
+0.0.0.0 beach.hac.lp1.eshop.nintendo.net
+0.0.0.0 pearljam.hac.lp1.eshop.nintendo.net
+0.0.0.0 pushmo.hac.lp1.eshop.nintendo.net
+0.0.0.0 bugyo.hac.lp1.eshop.nintendo.net
+0.0.0.0 ecs-lp1.hac.shop.nintendo.net
+0.0.0.0 ias-lp1.hac.shop.nintendo.net
+0.0.0.0 p01.lp1.savanna.srv.nintendo.net
+0.0.0.0 nemof.p01.lp1.nemo.srv.nintendo.net
+0.0.0.0 nemof.hac.lp1.nemo.srv.nintendo.net
+0.0.0.0 pegasus.p01.lp1.pegasus.srv.nintendo.net
+0.0.0.0 pegasus.hac.lp1.pegasus.srv.nintendo.net
+0.0.0.0 gw.p01.lp1.vermillion.srv.nintendo.net
+0.0.0.0 gw.hac.lp1.vermillion.srv.nintendo.net
+0.0.0.0 p01.lp1.znma.srv.nintendo.net
+0.0.0.0 app.lp1.znma.srv.nintendo.net
+0.0.0.0 service-status.p01.lp1.smn.srv.nintendo.net
+0.0.0.0 service-status-lp1.cdn.nintendo.net
+
+# --- 3.6 news / push ------------------------------------------------------
+0.0.0.0 list.p01.lp1.bcat.srv.nintendo.net
+0.0.0.0 topics.p01.lp1.bcat.srv.nintendo.net
+0.0.0.0 data.p01.lp1.bcat.srv.nintendo.net
+0.0.0.0 web.p01.lp1.bcat.srv.nintendo.net
+0.0.0.0 bcat-topics-lp1.cdn.nintendo.net
+0.0.0.0 bcat-list-lp1.cdn.nintendo.net
+0.0.0.0 bcat-data-lp1.cdn.nintendo.net
+0.0.0.0 god.p01.lp1.penne.srv.nintendo.net
+0.0.0.0 val.p01.lp1.penne.srv.nintendo.net
+0.0.0.0 god.hac.lp1.penne.srv.nintendo.net
+0.0.0.0 val.hac.lp1.penne.srv.nintendo.net
+0.0.0.0 consumer.lp1.npns.srv.nintendo.net
+0.0.0.0 broker.lp1.npns.srv.nintendo.net
+0.0.0.0 provider-lp1.npns.srv.nintendo.net
+0.0.0.0 app-a03.lp1.npns.srv.nintendo.net
+0.0.0.0 app-b01.lp1.npns.srv.nintendo.net
+0.0.0.0 app.lp1.five.nintendo.net
+
+# --- 3.7 online / NAT / chat / transfer / cloud save / share --------------
+0.0.0.0 s01.lp1.s.npln.srv.nintendo.net
+0.0.0.0 s01.lp1.u.npln.srv.nintendo.net
+0.0.0.0 nncs1.p01.lp1.n.n.srv.nintendo.net
+0.0.0.0 nncs2.p01.lp1.n.n.srv.nintendo.net
+0.0.0.0 nncs1-lp1.n.n.srv.nintendo.net
+0.0.0.0 nncs2-lp1.n.n.srv.nintendo.net
+0.0.0.0 enishi.p01.lp1.idobata.srv.nintendo.net
+0.0.0.0 sebumi.p01.lp1.idobata.srv.nintendo.net
+0.0.0.0 transfer.p01.lp1.banco.srv.nintendo.net
+0.0.0.0 download.p01.lp1.banco.srv.nintendo.net
+0.0.0.0 transfer.hac.lp1.banco.srv.nintendo.net
+0.0.0.0 download.hac.lp1.banco.srv.nintendo.net
+0.0.0.0 storage.p01.lp1.scsi.srv.nintendo.net
+0.0.0.0 policy.p01.lp1.scsi.srv.nintendo.net
+0.0.0.0 storage.lp1.scsi.srv.nintendo.net
+0.0.0.0 migration.lp1.scsi.srv.nintendo.net
+0.0.0.0 scsi-policy-lp1.cdn.nintendo.net
+0.0.0.0 storage.lp1.sata.srv.nintendo.net
+0.0.0.0 permission.lp1.sata.srv.nintendo.net
+0.0.0.0 pp.lp1.sata.srv.nintendo.net
+0.0.0.0 capi.lp1.op2.nintendo.net
+0.0.0.0 lp1.nso.nintendo.net
+0.0.0.0 fw-api.lp1.nso.nintendo.net
+0.0.0.0 lp1.sprofile.srv.nintendo.net
+0.0.0.0 web-lp1.share.srv.nintendo.net
+0.0.0.0 assets-lp1.share.srv.nintendo.net
+0.0.0.0 api-lp1.pctl.srv.nintendo.net
+0.0.0.0 parentalcontrols-movie-lp1.cdn.nintendo.net
+0.0.0.0 api-lp1.frs.srv.nintendo.net
+0.0.0.0 api-lp1.znc.srv.nintendo.net
+0.0.0.0 web-lp1.znc.srv.nintendo.net
+0.0.0.0 cdn.znc.srv.nintendo.net
+0.0.0.0 api.hac.lp1.acbaa.srv.nintendo.net
+
+# --- 3.8 CNAME chain (Akamai configs; optional, shared with other sites) --
+0.0.0.0 sni.p01.srv.nintendo.net.edgesuite.net
+0.0.0.0 ctest.cdn.nintendo.net.akamaized.net
+
+# --- 3.9 DoH resolvers ----------------------------------------------------
+0.0.0.0 dns.google
+0.0.0.0 cloudflare-dns.com
+0.0.0.0 one.one.one.one
+0.0.0.0 mozilla.cloudflare-dns.com
+0.0.0.0 dns.quad9.net
+0.0.0.0 doh.opendns.com
+
+
+# =============================================================================
+#  4. AAAA / IPv6 BLOCK  (same hosts, :: instead of 0.0.0.0)
+#  dnsmasq: repeat with address=/host/::  -  hosts file: ":: <host>"
+#  Only needed if you keep IPv6 up. Section 5 covers the egress side.
+# =============================================================================
+:: sun.p01.lp1.d4c.srv.nintendo.net
+:: aqua.p01.lp1.d4c.srv.nintendo.net
+:: atumn.p01.lp1.d4c.srv.nintendo.net
+:: ctest.p01.ctest.srv.nintendo.net
+:: ctest-ipv6.p01.ctest.srv.nintendo.net
+:: api.p01.lp1.ctest.srv.nintendo.net
+:: api-ipv6.p01.lp1.ctest.srv.nintendo.net
+:: ctest.cdn.nintendo.net
+:: receive.p01.lp1.dg.srv.nintendo.net
+:: receive.p01.lp1.er.srv.nintendo.net
+:: accounts.nintendo.com
+:: c-lp1.accounts.nintendo.com
+:: cdn.accounts.nintendo.com
+:: tagaya.p01.lp1.eshop.nintendo.net
+:: data.p01.lp1.bcat.srv.nintendo.net
+:: pushmo.p01.lp1.eshop.nintendo.net
+:: storage.p01.lp1.scsi.srv.nintendo.net
+:: superfly.p01.lp1.d4c.srv.nintendo.net
+:: atum.p01.lp1.d4c.srv.nintendo.net
+:: capi.lp1.op2.nintendo.net
+:: cdn-image-e0d67c509fb203858ebcb2fe3f88c2aa.baas.nintendo.com
+:: scsi-upload-lp1.s3.us-west-2.amazonaws.com
+:: dns.google
+:: cloudflare-dns.com
+:: dns.quad9.net
+
+
+# =============================================================================
+#  5. L3 - IPv4 / IPv6 ADDRESS DROP  (firewall backstop)
+#  5.1 Nintendo-owned IPv4 (safe: nothing else lives here)
+# =============================================================================
+# AS11278 Nintendo of America
+8.14.212.0/24
+8.45.177.0/24
+173.226.198.0/24
+192.159.184.0/23
+192.159.186.0/24
+192.159.188.0/22
+192.159.190.0/24
+192.195.204.0/24
+205.166.76.0/24
+207.108.201.0/24
+198.62.122.0/24
+# AS210492 Nintendo European Research and Development
+79.108.226.0/24
+85.137.183.0/24
+212.52.17.0/24
+
+#  5.2 Nintendo IPv6
+2620:a0:e0::/48
+
+#  5.3 Observed edge, VOLATILE (20s TTL, shared) - backstop only, re-resolve monthly
+#  update + nag
+104.97.85.135
+104.97.85.141
+23.15.3.132
+23.15.3.136
+#  auth
+15.197.73.3
+15.197.88.182
+#  accounts
+23.207.202.141
+23.207.202.154
+#  eShop ECS/IAS
+198.62.122.136
+198.62.122.137
+#  telemetry
+54.235.139.11
+54.164.137.118
+18.235.209.89
+100.61.33.32
+#  push
+34.226.37.178
+3.212.192.136
+54.225.131.232
+54.209.115.164
+100.25.91.57
+#  baas / CloudFront
+13.249.30.40
+13.249.30.65
+13.249.30.87
+13.249.30.128
+#  NPLN latency
+34.118.110.172
+#  ctest-ipv6 (Akamai)
+2600:1408:a:53::170f:347
+2600:1408:a:53::170f:352
+2600:1408:a:53::170f:35e
+2600:1408:a:53::/64
+
+
+# =============================================================================
+#  6. DNS HARDENING  (closes the bypass paths)
+#  6.1 Hijack every :53 from the console VLAN to your resolver, so a DHCP
+#      fallback or hand-typed 8.8.8.8 still lands on you. nftables:
+#        ip saddr @SW2 udp dport 53 counter dnat to <ROUTER_IP>:53
+#        ip saddr @SW2 tcp dport 53 counter dnat to <ROUTER_IP>:53
+#  6.2 Drop DoT outright:
+#        ip saddr @SW2 tcp dport 853 counter drop
+#  6.3 Drop DoH by IP (in case a name resolves through the wildcard exception):
+#        ip saddr @SW2 tcp dport 443 ip daddr { 8.8.8.8, 8.8.4.4,
+#          1.1.1.1, 1.0.0.1, 9.9.9.9, 149.112.112.112,
+#          208.67.222.222, 208.67.220.220 } counter drop
+#  6.4 Run DoT/DoH UPSTREAM on the router so your ISP cannot rewrite answers.
+#  6.5 NTP: leave it on the router only; the update timer uses
+#      api.../v1/time, not NTP, so NTP cannot be used to fake it.
+# =============================================================================
+
+
+# =============================================================================
+#  7. RESPONDER EXCEPTIONS  (the only reachable things)
+#  Point these at YOUR responder, not Nintendo. Public 90DNS if you self-host
+#  nothing: 163.172.141.219 (FR) / 207.246.121.77 (US) / 95.216.149.205.
+# =============================================================================
+# ctest.cdn.nintendo.net           -> <RESPONDER_IP>   X-Organization: Nintendo
+# ctest.p01.ctest.srv.nintendo.net -> <RESPONDER_IP>   X-Organization: Nintendo
+# api.p01.lp1.ctest.srv.nintendo.net -> <RESPONDER_IP> /v1/time + /v1/ip
+# 90dns.test                       -> <RESPONDER_IP>   X-Organization: LavaTech
+
+
+# =============================================================================
+#  8. RESPONDER (nginx)  -  keeps the connection test green while blocked
+# =============================================================================
+# server {
+#     listen 80 default_server;
+#     listen [::]:80 default_server;
+#     server_name ctest.cdn.nintendo.net ctest.p01.ctest.srv.nintendo.net;
+#     default_type text/plain;
+#     add_header X-Organization "Nintendo" always;
+#     add_header Cache-Control "max-age=0, no-cache, no-store" always;
+#     location / { return 200 "ok"; }
+# }
+# Everything else on 80/443 to Nintendo space: DROP, not reject.
+# 90DNS already ships this: gitlab.com/a/90dns/-/tree/master/nginx
+
+
+# =============================================================================
+#  9. VERIFICATION
+#  [ ] console test connection -> 2160-8007 (blocked, no responder)
+#  [ ] console test connection -> passes      (blocked, responder up)
+#      2160-8051 also observed on 20.1.5 / 23.0.1
+#  [ ] Settings > System: no pending-update line
+#  [ ] LAN: dig sun.p01.lp1.d4c.srv.nintendo.net        -> 0.0.0.0
+#  [ ] LAN: dig -6 ctest-ipv6.p01.ctest.srv.nintendo.net -> ::
+#  [ ] LAN: curl -sI https://tagaya.p01.lp1.eshop.nintendo.net -> timeout
+#  [ ] LAN: dig +short whatever.cdn.nintendo.net        -> 0.0.0.0  (wildcard)
+#  [ ] eShop -> 2811-1007 | update -> 2137-8007 | news video -> 2807-1007
+#  [ ] News channel -> "Failed to load channel information"
+#  [ ] fscc-90dns-nx2 tester -> all green, 0 leaks
+#  Unexpected pass = ISP hijack. Test from a PC on the same VLAN first, then
+#  move DoH/DoT upstream on the router.
+# =============================================================================
+
+# END  v3  2026-12-24
