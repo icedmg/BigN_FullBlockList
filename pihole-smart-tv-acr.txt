@@ -1,0 +1,39 @@
+# Smart TV ACR & Tracking Blocklist
+# Format: pihole | Mode: Safe (ACR + ad domains; preserves OS updates & streaming apps) | Domains: 24
+# Generated locally via https://www.pryv.ai/tools/smart-tv-acr-blocklist-generator
+
+# Samsung Smart TV (Tizen)
+acr0.samsungcloudsolution.com
+config.samsungads.com
+ads.samsungads.com
+events.samsungads.com
+log-ingestion.samsungacr.com
+
+# LG Smart TV (webOS)
+us.ad.lgsmartad.com
+us.info.lgsmartad.com
+us.rdx2.lgtvsdp.com
+ad.lgappstv.com
+
+# Roku TV & Streaming Players (Roku OS)
+cooper.logs.roku.com
+scribe.logs.roku.com
+display.ravm.tv
+p.ads.roku.com
+
+# Vizio Smart TV (SmartCast)
+api.inscape.tv
+data.inscape.tv
+events.inscape.tv
+ads.vizio.com
+
+# Amazon Fire TV (Fire OS)
+device-metrics-us.amazon.com
+device-metrics-us-2.amazon.com
+aax-us-east.amazon-adsystem.com
+mads.amazon-adsystem.com
+
+# Sony / Google TV / Android TV (Google TV / Android TV)
+preferences.samba.tv
+metrics.samba.tv
+ads.samba.tv
